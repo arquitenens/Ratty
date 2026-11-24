@@ -5,6 +5,7 @@ use std::ptr;
 use std::ptr::slice_from_raw_parts;
 use crate::lexer::{Stream, StreamChunk};
 
+
 //A helper struct because I couldn't find or bothered to find crate that has both const initialization
 //and const indexing/manipulation
 #[derive(Debug)]
@@ -224,7 +225,7 @@ impl Helper{
 
 
     #[inline(always)]
-    pub(crate) const unsafe fn add_u8_slice_offset(slice_in: Stream, offset: usize) -> Stream{
+    pub(crate) const unsafe fn add_u8_slice_offset(slice_in: Stream, offset: usize) -> Stream {
         unsafe {
             let new_ptr = &*slice_from_raw_parts(
                 slice_in.as_ptr().cast::<u8>().byte_add(offset),
@@ -234,16 +235,25 @@ impl Helper{
         }
     }
 
+    pub(crate) const fn advance_stream8_get_idx<const C: char>(stream: Stream<'_>, added_offset: usize) -> (Stream<'_>, StreamChunk, Option<NonZero<usize>>){
+        let offset_kw_stream = unsafe {Helper::add_u8_slice_offset(stream, added_offset)};
+        let ident = Helper::load8_extend(offset_kw_stream);
+        let maybe_valid_pos = Helper::char_pos_checked::<C>(u64::from_le_bytes(ident));
+
+        return (offset_kw_stream, ident, maybe_valid_pos);
+    }
+
     //The const rust version is optimized for code size, I don't care about that
     //My target is Me, not some shitty microcontroller
-    pub(crate) const fn non_naive_is_ascii(src: Stream) -> bool{
+    pub(crate) fn non_naive_is_ascii(src: Stream) -> bool{
         let mut counter = 0;
         while counter < src.len() {
-            let bytes = u64::from_le_bytes(Helper::load8_extend(src));
+            let offset_stream = unsafe {Helper::add_u8_slice_offset(src, counter)};
+            let bytes = u64::from_le_bytes(Helper::load8_extend(offset_stream));
             if (bytes & 0x8080808080808080) != 0 {
                 return false
             }
-            counter += 1;
+            counter += 8;
         }
         true
     }

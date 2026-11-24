@@ -1,6 +1,6 @@
 
 
-use std::fs;
+use std::{fs, panic};
 use std::hint::black_box;
 use std::iter::repeat_with;
 use std::mem::transmute;
@@ -21,7 +21,6 @@ use crate::lexer::{Lexer, StreamChunk};
 
 
 
-
 fn main() {
     
     //around 480 million lines per second on my cpu
@@ -32,8 +31,7 @@ fn main() {
     let small_test = "./src/parsingtests/dec_test.rt";
 
     let read = fs::read_to_string(small_test).unwrap();
-    
-    assert!(read.is_ascii());
+
     let mut lexer = Lexer::new();
 
     let now = Instant::now();

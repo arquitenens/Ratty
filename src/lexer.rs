@@ -12,7 +12,6 @@ use crate::util::{ConstVec, Helper};
 //TODO better approach than nested vec
 
 
-
 #[repr(u8)]
 #[derive(Debug, Clone, Copy)]
 enum Analyzer{
@@ -154,7 +153,8 @@ impl<'a> Lexer {
         let raw_lines: Stream = line.as_bytes();
 
         //Check every line for non ascii
-        assert!(Helper::non_naive_is_ascii(raw_lines));
+        assert!(Helper::non_naive_is_ascii(raw_lines), "Only ascii is allowed outside of UTF8 marked strings");
+
         //after this unchecked conversions should be fine
 
         let emptied: StreamChunk = [0u8; 8];
@@ -235,17 +235,9 @@ impl<'a> Lexer {
         }
     }
 
-    const fn advance_stream8_get_idx<const C: char>(stream: Stream<'_>, added_offset: usize) -> (Stream<'_>, StreamChunk, Option<NonZero<usize>>){
-        let offset_kw_stream = unsafe {Helper::add_u8_slice_offset(stream, added_offset)};
-        let ident = Helper::load8_extend(offset_kw_stream);
-        let maybe_valid_pos = Helper::char_pos_checked::<C>(u64::from_le_bytes(ident));
-
-        return (offset_kw_stream, ident, maybe_valid_pos);
-    }
-
     const fn parse_ident(&mut self, kw: Stream) -> &str{
 
-        let (stream, ident, pos) = Self::advance_stream8_get_idx::<':'>(kw, 0);
+        let (stream, ident, pos) = Helper::advance_stream8_get_idx::<':'>(kw, 0);
         if let Some(p) = pos{
             //Fast path
             //Quick dirty check, better error handling later
@@ -267,7 +259,7 @@ impl<'a> Lexer {
         let mut keyword_len = 0usize;
 
         //first
-        let (_, _, pos) = Self::advance_stream8_get_idx::<':'>(kw, 0);
+        let (_, _, pos) = Helper::advance_stream8_get_idx::<':'>(kw, 0);
         if let Some(x) = pos{
             keyword_len += (x.get() - 1);
             return unsafe {
@@ -277,7 +269,7 @@ impl<'a> Lexer {
         //Nothing found so inc by 8
         keyword_len += 8;
         //second
-        let (_, _, pos) = Self::advance_stream8_get_idx::<':'>(kw, 8);
+        let (_, _, pos) = Helper::advance_stream8_get_idx::<':'>(kw, 8);
         if let Some(x) = pos{
             keyword_len += (x.get() - 1);
             return unsafe {
@@ -289,7 +281,7 @@ impl<'a> Lexer {
 
         self.emit_warning(Analyzer::Warning("Identifier length too long"));
         //third
-        let (_, _, pos) = Self::advance_stream8_get_idx::<':'>(kw, 16);
+        let (_, _, pos) = Helper::advance_stream8_get_idx::<':'>(kw, 16);
         if let Some(x) = pos{
             keyword_len += (x.get() - 1);
             return unsafe {
@@ -301,7 +293,7 @@ impl<'a> Lexer {
         self.emit_warning(Analyzer::Warning("Identifier length too long"));
 
         //fourth
-        let (_, _, pos) = Self::advance_stream8_get_idx::<':'>(kw, 24);
+        let (_, _, pos) = Helper::advance_stream8_get_idx::<':'>(kw, 24);
         if let Some(x) = pos{
             keyword_len += (x.get() - 1);
             return unsafe {
