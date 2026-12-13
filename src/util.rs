@@ -1,7 +1,9 @@
+
 use std::intrinsics::transmute;
-use std::mem::{ManuallyDrop, MaybeUninit};
+use std::mem::{transmute_copy, ManuallyDrop, MaybeUninit};
 use std::num::NonZero;
-use std::ptr;
+use std::{mem, ptr};
+use std::arch::x86_64::_pext_u64;
 use std::ptr::slice_from_raw_parts;
 use crate::lexer::{Stream, StreamChunk};
 
@@ -14,22 +16,38 @@ pub(crate) struct ConstVec<T, const N: usize> {
     len: usize,
 }
 impl<T, const N: usize> ConstVec<T, N> {
-    pub(crate) const fn from_const_array<const M: usize>(inner: [T; M]) -> Self where T: Copy{
+    pub(crate) const fn from_const_array<const M: usize>(inner: [T; M]) -> Self where T: Sized {
         //just copied this from heapless::Vec, though its also quite straightforward and not many other ways of doing it
-        let mut emptied = [MaybeUninit::zeroed(); N];
+        let mut emptied = [const {MaybeUninit::zeroed()}; N];
 
         let no_drop = ManuallyDrop::new(inner);
 
-        let src_ptr = ptr::from_ref(&no_drop).cast();
+        let src_ptr: *const T  = ptr::from_ref(&no_drop).cast();
 
-        let dst_ptr = ptr::from_mut(&mut emptied) as *mut [T; M];
+        let dst_ptr: *mut T = ptr::from_mut(&mut emptied).cast();
 
         unsafe {
-            ptr::copy_nonoverlapping(src_ptr, dst_ptr, M)
+            //TODO probably not right
+            ptr::copy_nonoverlapping(src_ptr, dst_ptr, M);
         }
 
         Self { inner: emptied, len: M }
     }
+    #[inline(always)]
+    pub(crate) const fn push(&mut self, value: T) -> Option<()> where T: Sized {
+        //Dont really want the deconstructor running for non copy types
+        let mut no_drop = ManuallyDrop::new(value);
+
+        if self.len < N {
+            let src_ptr = (&raw mut no_drop).cast();
+            unsafe {
+                ptr::swap(&mut self.inner[self.len], src_ptr);
+            }
+            return Some(())
+        }
+        return None
+    }
+
     #[inline(always)]
     pub(crate) const unsafe fn get_unchecked_mut(&mut self, idx: usize) -> &mut T{
         unsafe {self.inner[idx].assume_init_mut()}
@@ -40,23 +58,22 @@ impl<T, const N: usize> ConstVec<T, N> {
     }
     #[inline(always)]
     pub(crate) const fn get_mut(&mut self, idx: usize) -> Option<&mut T> where T: Sized{
-        unsafe {
-            //The uninit type is zeroed so something un-initialized will turn into None
-            if idx < self.len {
-                return transmute(self.get_unchecked_mut(idx))
-            }
-            return None;
+        if idx < self.len {
+            Some(unsafe { self.inner[idx].assume_init_mut() })
+        } else {
+            None
         }
     }
     #[inline(always)]
+    //the transmute from T is only sound if T is sized which it is implicitly but eh
     pub(crate) const fn get(&self, idx: usize) -> Option<&T> where T: Sized{
-        unsafe {
-            //The uninit type is zeroed so something un-initialized will turn into None
-            if idx < self.len {
-                return transmute(self.get_unchecked(idx))
-            }
-            return None;
+        //the previous was not sound, i was silly
+        if idx < self.len {
+            Some(unsafe { self.inner[idx].assume_init_ref() })
+        } else {
+            None
         }
+
     }
 
     pub(crate) const fn len(&self) -> usize {
@@ -67,6 +84,19 @@ impl<T, const N: usize> ConstVec<T, N> {
 pub(crate) struct Helper;
 
 impl Helper{
+
+    const CLEAR_MASKS: [u64; 9] = [
+        0x0000000000000000,
+        0x00000000000000FF,
+        0x000000000000FFFF,
+        0x0000000000FFFFFF,
+        0x00000000FFFFFFFF,
+        0x000000FFFFFFFFFF,
+        0x0000FFFFFFFFFFFF,
+        0x00FFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF
+    ];
+
     #[inline(always)]
     pub(crate) const fn raw_cmp(a: &[u8], b: &[u8]) -> bool{
         let a = u64::from_le_bytes(Self::load8_extend(a));
@@ -130,18 +160,8 @@ impl Helper{
         let shift = (new_len & 7) << 3;
 
         //This might be faster?
-        const CLEAR_MASKS: [u64; 8] = [
-            0x0000000000000000,
-            0x00000000000000FF,
-            0x000000000000FFFF,
-            0x0000000000FFFFFF,
-            0x00000000FFFFFFFF,
-            0x000000FFFFFFFFFF,
-            0x0000FFFFFFFFFFFF,
-            0x00FFFFFFFFFFFFFF,
-        ];
 
-        let clear = CLEAR_MASKS[new_len & 7];
+        let clear = Self::CLEAR_MASKS[new_len & 7];
         //dynamically make new mask
         //the compiler should usually replace the mask with a constant
         let mask: u64 = Self::repeat_char_static::<C>() << shift;
@@ -152,21 +172,13 @@ impl Helper{
     pub(crate) const fn slice8shorten_extend_with_at(src: StreamChunk, new_len: usize) -> StreamChunk{
 
         //This might be faster?
-        const CLEAR_MASKS: [u64; 8] = [
-            0x0000000000000000,
-            0x00000000000000FF,
-            0x000000000000FFFF,
-            0x0000000000FFFFFF,
-            0x00000000FFFFFFFF,
-            0x000000FFFFFFFFFF,
-            0x0000FFFFFFFFFFFF,
-            0x00FFFFFFFFFFFFFF,
-        ];
 
-        let clear = CLEAR_MASKS[new_len & 7];
+
+        let clear = Self::CLEAR_MASKS[new_len & 7];
 
         //i don't have to shift the 0x40 mask because every accepted ascii char is above 64
         //thus it will naturally have said bit set and the OR will do nothing
+        //TODO the comments are wrong, numerals and '?' are not
         ((u64::from_le_bytes(src) & clear) | 0x4040404040404040).to_le_bytes()
     }
 
@@ -211,11 +223,8 @@ impl Helper{
         let to_find_mask: u64 = Self::repeat_byte(C as u8);
         let x: u64 = string ^ to_find_mask;
         let y: u64 = (x.overflowing_sub(0x0101010101010101).0) & !x & 0x8080808080808080;
-
         let pre = (y.trailing_zeros() >> 3) as usize;
-
         return pre;
-
     }
 
     #[inline(always)]
@@ -226,10 +235,11 @@ impl Helper{
 
     #[inline(always)]
     pub(crate) const unsafe fn add_u8_slice_offset(slice_in: Stream, offset: usize) -> Stream {
+        let new_len = if slice_in.len() >= offset{slice_in.len() - offset} else {slice_in.len()};
         unsafe {
             let new_ptr = &*slice_from_raw_parts(
                 slice_in.as_ptr().cast::<u8>().byte_add(offset),
-                slice_in.len() - offset,
+                new_len,
             );
             return new_ptr;
         }
@@ -245,7 +255,7 @@ impl Helper{
 
     //The const rust version is optimized for code size, I don't care about that
     //My target is Me, not some shitty microcontroller
-    pub(crate) fn non_naive_is_ascii(src: Stream) -> bool{
+    pub(crate) const fn non_naive_is_ascii(src: Stream) -> bool{
         let mut counter = 0;
         while counter < src.len() {
             let offset_stream = unsafe {Helper::add_u8_slice_offset(src, counter)};
@@ -258,5 +268,58 @@ impl Helper{
         true
     }
 
+    //did this version for a leetcode problem, but it suits my interpreter quite will
+    //because now silly users are allowed to use spaces between names Yay!!!! rufff ruffff ruff arfff :3333
+    ///the return value is the normalized version, the usize represents up to which index the string is valid
+    ///e.g if its 5 then the other 3 elements are zero
+    pub const fn normalize_once<const PAT: char>(input: [u8; 8], ended_with_pat: &mut bool) -> ([u8; 8], usize){
+        //you might want to put the construction into some parent function
+        //if you're planning on calling this in a loop
+        //though id be surprised if the compiler didn't catch up on that
+        let pattern: u64 = u64::from_le_bytes([PAT as u8; 8]);
+        const HIGH: u64 = 0x8080808080808080;
+        const HIGH7: u64 = 0x7F7F7F7F7F7F7F7F;
+
+        let raw = u64::from_le_bytes(input);
+
+        let needle: u64 = raw ^ pattern;
+
+        //borrow friendly version - hackers delight
+        let pat_pos: u64 = !(((needle & HIGH7) + HIGH7) | needle) & HIGH;
+
+        //anything SET here means it will NOT be included after the extraction
+        //don't get it confused
+        let reduced = pat_pos & ((pat_pos << 8) | (*ended_with_pat as u64) << 7);
+        //the chunk size is 8, thus -8 is always fine, it wouldn't be if the chunk were to be variable length
+        let keep = 8 - reduced.count_ones() as usize;
+        *ended_with_pat = pat_pos & 0x8000000000000000 != 0;
+        if keep == 0{
+            //no match
+            return (input, 8);
+        }
+        let keep_mask = !((reduced >> 7).wrapping_mul(0xFF));
+        let res = unsafe {Self::c_pext_or(raw, keep_mask)};
+        return (res.to_le_bytes(), keep)
+    }
+
+    //Allows making the normalize_once const for now, though it wont actually work at const just yet
+    //so im gonna panic inside of the comp
+    pub(crate) const fn c_pext_or(input: u64, mask: u64) -> u64{
+        fn runtime(input: u64, mask: u64) -> u64 {unsafe {_pext_u64(input, mask)}}
+
+        const fn comp(input: u64, mask: u64) -> u64{
+            //I currently dont have a good PEXT equivalent that is fast enough
+            //I will work on something specialized since i know a lot of things about the required input
+            panic!("Not yet valid");
+            input
+        }
+        unsafe{
+            return std::intrinsics::const_eval_select(
+                (input, mask),
+                comp,
+                runtime,
+            )
+        }
+    }
 
 }
