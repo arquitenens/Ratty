@@ -22,24 +22,50 @@ enum Analyzer{
 pub struct Lexer {
     //no keyword is longer than 8 that's why 8 static array len thing
     keywords: [ConstVec<Keyword, 8>; 8],
-    primitive_types: ConstVec<Keyword, 8>,
+    primitive_types: ConstVec<Type, 8>,
     remainder: [u8; 8]
+}
+
+#[repr(C)]
+struct Identifier{
+    hash: u32,
+    mutable: bool,
+    ty: u8,
+    flags: u8,
+    _pad: u8,
+    original: &'static str,
 }
 
 pub(crate) type Stream<'a> = &'a[u8];
 pub(crate) type StreamChunk = [u8; 8];
 
 
+//this might be useful for error reporting later as you dont have to store it in the keyword struct
 static KW_NAMES: [&'static str; 1] = [""];
 
 //I decided against storing the raw_name for the given hash inside the struct
 //the extra 8 bytes are a pretty big performance cost
 #[derive(Copy, Clone, Debug)]
+#[repr(transparent)]
 pub(crate) struct Keyword{
     pub(crate) hash: u64,
 }
-impl Keyword{
-    pub const fn make(s: &str) -> Keyword{
+
+#[derive(Copy, Clone, Debug)]
+#[repr(transparent)]
+pub(crate) struct Type{
+    pub(crate) hash: u64,
+}
+
+//unions being useful for once
+pub(crate) union BuiltinData{
+    pub(crate) kw: Keyword,
+    pub(crate) ty: Type,
+}
+
+
+impl BuiltinData{
+    pub const fn make(s: &str) -> BuiltinData{
         //32 for easy ascii stripping
         let mut kw = [32u8; 8];
         //64 easier for masking
@@ -53,92 +79,90 @@ impl Keyword{
             counter += 1;
         }
 
+        //See super safe, I knew it was sound but just so I don't accidentally break it down the line
+        assert!(size_of::<BuiltinData>() == size_of::<Keyword>());
+        assert!(align_of::<BuiltinData>() == align_of::<Keyword>());
 
-        return Keyword{
-            hash: u64::from_ne_bytes(bytes),
-        }
+        assert!(size_of::<BuiltinData>() == size_of::<Type>());
+        assert!(align_of::<BuiltinData>() == align_of::<Type>());
+        //Also make it to LE bytes before so no BE dude breaks it
+        return unsafe {transmute(u64::from_le_bytes(bytes))};
     }
 
     pub const fn to_u64(self) -> u64 {
-        //this direction is safe
+        //this direction is safe as the fields are repr transparent
         unsafe{transmute(self)}
     }
-    pub const unsafe fn from_u64(src: u64) -> Keyword{ transmute(src) }
+    pub const unsafe fn from_u64(src: u64) -> BuiltinData{ transmute(src) }
 }
 
 impl<'a> Lexer {
     pub const fn new() -> Lexer {
-        Lexer{
-            //the reason this is not a static array and instead a growable vec is-
-            //im thinking about being able to "overwrite" and define custom keywords at compile-time and or runtime
-            //which requires being apple to append keywords as long as they are less than 8 chars long
-            //They cant be empty otherwise the returned pointer wont actually have an address
-            keywords: [
-                //0 case, reserved to not handle awkward indexing
-                ConstVec::from_const_array([]),
-                //1 len, probably unused
-                ConstVec::from_const_array([]),
-                //2 len
-                ConstVec::from_const_array([
-                    Keyword::make("in"), //01101111
-                    Keyword::make("or"), //01101001
-                ]),
-                //3 len
-                ConstVec::from_const_array([
-                    Keyword::make("end"),
-                    Keyword::make("dyn"),
-                    Keyword::make("try"),
-                    Keyword::make("for"),
-                    Keyword::make("and"),
-                    Keyword::make("not"),
-                ]),
-                //4 len
-                ConstVec::from_const_array([
-                    Keyword::make("task"),
-                    Keyword::make("func"),
-                    Keyword::make("weak"),
-                    Keyword::make("wait")
-                ]),
-                //5 len
-                ConstVec::from_const_array([
-                    Keyword::make("local"),
-                    Keyword::make("block"),
-                    Keyword::make("while"),
+        //the unsafe just for accessing the union but since i just created the data its fine
+        unsafe {
+            Lexer {
+                //the reason this is not a static array and instead a growable vec is-
+                //im thinking about being able to "overwrite" and define custom keywords at compile-time and or runtime
+                //which requires being apple to append keywords as long as they are less than 8 chars long
+                //They cant be empty otherwise the returned pointer wont actually have an address
+                keywords: [
+                    //0 case, reserved to not handle awkward indexing
+                    ConstVec::from_const_array([]),
+                    //1 len, probably unused
+                    ConstVec::from_const_array([]),
+                    //2 len
+                    ConstVec::from_const_array([
+                        BuiltinData::make("in").kw, //01101111
+                        BuiltinData::make("or").kw, //01101001
+                    ]),
+                    //3 len
+                    ConstVec::from_const_array([
+                        BuiltinData::make("end").kw,
+                        BuiltinData::make("dyn").kw,
+                        BuiltinData::make("try").kw,
+                        BuiltinData::make("for").kw,
+                        BuiltinData::make("and").kw,
+                        BuiltinData::make("not").kw,
+                    ]),
+                    //4 len
+                    ConstVec::from_const_array([
+                        BuiltinData::make("task").kw,
+                        BuiltinData::make("func").kw,
+                        BuiltinData::make("weak").kw,
+                        BuiltinData::make("wait").kw
+                    ]),
+                    //5 len
+                    ConstVec::from_const_array([
+                        BuiltinData::make("local").kw,
+                        BuiltinData::make("block").kw,
+                        BuiltinData::make("while").kw,
+                    ]),
+                    //6 len
+                    ConstVec::from_const_array([
+                        BuiltinData::make("struct").kw,
+                        BuiltinData::make("global").kw,
+                        BuiltinData::make("strong").kw,
+                        BuiltinData::make("return").kw,
+                    ]),
+                    //7 len
+                    ConstVec::from_const_array([])
+                ],
 
+                //The star symbol for a pointer is implicitly a primitive type
+                //its just not listed
+                primitive_types: ConstVec::from_const_array([
+                    BuiltinData::make("Pack").ty,
+                    BuiltinData::make("Int").ty,
+                    BuiltinData::make("Bool").ty,
+                    BuiltinData::make("String").ty,
+                    BuiltinData::make("Tuple").ty,
+                    BuiltinData::make("Uint").ty,
+                    BuiltinData::make("Float").ty,
+                    BuiltinData::make("?").ty
                 ]),
-                //6 len
-                ConstVec::from_const_array([
-                    Keyword::make("struct"),
-                    Keyword::make("global"),
-                    Keyword::make("strong"),
-                    Keyword::make("return"),
-                ]),
-                //7 len
-                ConstVec::from_const_array([])
-            ],
 
-            //The star symbol for a pointer is implicitly a primitive type
-            //its just not listed
-            primitive_types: ConstVec::from_const_array([
-                //The stars literally aligned for this layout to work
-                //the comments signify the lowest 3 bits in the ascii rep
-                //All are 64 bits
-                //TODO maybe expand to 4 bits so i can include something like Nil or None
-                //8 raw bytes, unknown type
-                Keyword::make("Pack"),  //000
-
-                Keyword::make("Int"),   //001
-                Keyword::make("Bool"),  //010
-                Keyword::make("String"),//011
-                Keyword::make("Tuple"), //100
-                Keyword::make("Uint"),  //101
-                Keyword::make("Float"), //110
-
-                //Might not be 64 bits
-                Keyword::make("?") //111 Its an unknown type
-            ]),
-
-            remainder: [0u8; 8]
+                remainder: [0u8; 8]
+            }
         }
     }
 
@@ -235,7 +259,7 @@ impl<'a> Lexer {
         }
     }
 
-    const fn parse_ident(&mut self, kw: Stream) -> &str{
+    fn parse_ident(&mut self, kw: Stream) -> &str{
 
         let (stream, ident, pos) = Helper::advance_stream8_get_idx::<':'>(kw, 0);
         if let Some(p) = pos{
@@ -248,7 +272,6 @@ impl<'a> Lexer {
                 return str::from_utf8_unchecked(&*slice_from_raw_parts(stream.as_ptr(), p.get() - 1));
             }
         }
-
 
         return self.parse_ident_long(stream);
 
@@ -300,7 +323,6 @@ impl<'a> Lexer {
                 str::from_utf8_unchecked(&*slice_from_raw_parts(kw.as_ptr(), keyword_len))
             }
         }
-        keyword_len += 8;
 
         self.emit_error(Analyzer::Error("idk too long ident something something"));
         panic!("identifier length too long");
@@ -316,7 +338,7 @@ impl<'a> Lexer {
             //No need to conver to u64, i only need to check the first byte anyway
             return ((ty[0] & 0x7) + 'A' as u8);
         }
-        //The type is not primitive, thus marked as opaque for now
+        //The type is not known yet
         return '?' as u8;
     }
 
@@ -326,7 +348,7 @@ impl<'a> Lexer {
 
     //Im such a clever cookie
     #[inline]
-    const fn check_primitive(&mut self, maybe_type: StreamChunk) -> Option<NonZeroU64>{
+    const fn check_primitive(&mut self, maybe_type: [u8; 8]) -> Option<NonZeroU64>{
         let orig = u64::from_le_bytes(maybe_type);
         //im only matching the last 3 bits
         let try_match = orig & 0x7;
@@ -343,12 +365,12 @@ impl<'a> Lexer {
         }
     }
     #[inline]
-     const fn check_keyword(&mut self, maybe_kw: StreamChunk, pos: usize) -> bool{
-
-         let trimmed_raw = Helper::slice8shorten_at_n_extend_with_char::<'@'>(maybe_kw, pos);
-
+    fn check_keyword(&mut self, maybe_kw: StreamChunk, pos: usize) -> bool{
+        let trimmed_raw = Helper::slice8shorten_at_n_extend_with_char::<'@'>(maybe_kw, pos);
         return self.kw_hash(trimmed_raw, pos).is_some();
     }
+
+    //Don't know what to do with these errors and warnings yet
     #[inline]
     const fn emit_warning(&mut self, warning: Analyzer){}
     #[inline]
@@ -357,6 +379,7 @@ impl<'a> Lexer {
     //i don't know if this is as fast as i want it, once i have thought of all the keywords
     //i can try making some static hash or constant
     pub const fn kw_hash(&self, of: StreamChunk, len: usize) -> Option<u64> {
+        //TODO fix proper hashing
         let raw = u64::from_le_bytes(of);
         let mod_len = len & 7;
 
@@ -390,7 +413,5 @@ impl<'a> Lexer {
             }
         }
     }
-
-
 
 }

@@ -272,6 +272,7 @@ impl Helper{
     //because now silly users are allowed to use spaces between names Yay!!!! rufff ruffff ruff arfff :3333
     ///the return value is the normalized version, the usize represents up to which index the string is valid
     ///e.g if its 5 then the other 3 elements are zero
+    ///Dedup would also be a good name tbh
     pub const fn normalize_once<const PAT: char>(input: [u8; 8], ended_with_pat: &mut bool) -> ([u8; 8], usize){
         //you might want to put the construction into some parent function
         //if you're planning on calling this in a loop
@@ -297,21 +298,51 @@ impl Helper{
             //no match
             return (input, 8);
         }
-        let keep_mask = !((reduced >> 7).wrapping_mul(0xFF));
-        let res = unsafe {Self::c_pext_or(raw, keep_mask)};
+        let res = unsafe {Self::c_pext_or(raw, reduced)};
         return (res.to_le_bytes(), keep)
     }
 
-    //Allows making the normalize_once const for now, though it wont actually work at const just yet
-    //so im gonna panic inside of the comp
+    //Allows making the normalize_once const for now
+    //i didnt want to use nightly features, especially not unstable ones but since the pext intrinsic is not yet stable in const
+    //
     pub(crate) const fn c_pext_or(input: u64, mask: u64) -> u64{
-        fn runtime(input: u64, mask: u64) -> u64 {unsafe {_pext_u64(input, mask)}}
+        fn runtime(input: u64, mask: u64) -> u64 {
+            //This should needs to be done for the PEXT version
+            //you would want to build with your native cpu flags, (in config.toml)
+            //once (if) pext is stable i will merge the functions and remove the const select
+            #[cfg(target_feature = "bmi2")]
+            {
+                let keep_mask = !((mask >> 7).wrapping_mul(0xFF));
+                return unsafe { _pext_u64(input, keep_mask) };
+            }
+
+            #[cfg(not(target_feature = "bmi2"))]
+            {
+                comp(input, mask)
+            }
+        }
 
         const fn comp(input: u64, mask: u64) -> u64{
-            //I currently dont have a good PEXT equivalent that is fast enough
-            //I will work on something specialized since i know a lot of things about the required input
-            panic!("Not yet valid");
-            input
+            //in this mask the bit marking whether a byte should be present is in the MSB position (if thats what you call it)
+            //so the math is quite simple! :3
+            //i was just being stupid, this took so long
+            const HIGH: u64 = 0x8000000000000000;
+
+            let mut mask_cpy = mask;
+
+            let mut accumulator = input;
+
+            while mask_cpy != 0 {
+                let marker = HIGH >> mask_cpy.leading_zeros();
+
+                let below = (marker >> 7) - 1;
+
+                accumulator = (accumulator & below) | ((accumulator >> 8) & !below);
+
+                mask_cpy ^= marker;
+            }
+
+            return accumulator;
         }
         unsafe{
             return std::intrinsics::const_eval_select(

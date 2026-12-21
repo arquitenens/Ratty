@@ -1,4 +1,6 @@
-
+//Im on nightly for this, im not happy about it either :/
+#![feature(const_eval_select)]
+#![feature(core_intrinsics)]
 
 use std::{fs, panic};
 use std::hint::black_box;
@@ -16,13 +18,15 @@ mod tests;
 use MaybeRedundant::*;
 use crate::ir_parse::RawParser;
 use crate::instructions::{IROps, RType, Register, IR};
-use crate::lexer::{Lexer, StreamChunk};
+use crate::lexer::{BuiltinData, Lexer, StreamChunk};
 
 
 
 
 fn main() {
-    
+    let res = util::Helper::normalize_once::<'/'>(*b"C://u//x", &mut false);
+    println!("{:#?}", res);
+
     //around 480 million lines per second on my cpu
     let t_120m_ir = "./src/parsingtests/textual_ir/Bigfile.rir";
     let t_1m_ir = "./src/parsingtests/textual_ir/Bigfile1m.rir";

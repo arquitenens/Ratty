@@ -86,8 +86,7 @@ impl LocalRegister {
         return unsafe {transmute(value)};
     }
     pub const fn inner(self) -> f64 {
-        //self is copy and repr transparent
-        return unsafe {transmute(self) };
+        return f64::from_bits(self.0);
     }
     pub const fn load(context: &mut Context, registers: RegisterAliases) -> LocalRegister {
         let idx: usize = registers as u8 as usize;
