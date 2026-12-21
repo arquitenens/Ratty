@@ -24,8 +24,6 @@ use crate::lexer::{BuiltinData, Lexer, StreamChunk};
 
 
 fn main() {
-    let res = util::Helper::normalize_once::<'/'>(*b"C://u//x", &mut false);
-    println!("{:#?}", res);
 
     //around 480 million lines per second on my cpu
     let t_120m_ir = "./src/parsingtests/textual_ir/Bigfile.rir";

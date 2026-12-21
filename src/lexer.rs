@@ -151,6 +151,11 @@ impl<'a> Lexer {
                 //The star symbol for a pointer is implicitly a primitive type
                 //its just not listed
                 primitive_types: ConstVec::from_const_array([
+                    //The stars literally aligned for this layout to work
+                    //the comments signify the lowest 3 bits in the ascii rep
+                    //All are 64 bits
+                    //TODO maybe expand to 4 bits so i can include something like Nil or None
+                    //8 raw bytes, unknown type
                     BuiltinData::make("Pack").ty,
                     BuiltinData::make("Int").ty,
                     BuiltinData::make("Bool").ty,
@@ -198,11 +203,11 @@ impl<'a> Lexer {
 
                     let now = Instant::now();
 
-                    //for i in 0..100_000_000 {
-                    //    let res = self.parse_declaration(new);
-                    //}
-                    //let elapsed = now.elapsed();
-                    //println!("Elapsed: {:.2?}", elapsed);
+                    for i in 0..100_000_000 {
+                        let res = self.parse_declaration(new);
+                    }
+                    let elapsed = now.elapsed();
+                    println!("Elapsed: {:.2?}", elapsed);
 
 
                     let res = self.parse_declaration(new);

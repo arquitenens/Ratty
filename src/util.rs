@@ -4,7 +4,11 @@ use std::mem::{transmute_copy, ManuallyDrop, MaybeUninit};
 use std::num::NonZero;
 use std::{mem, ptr};
 use std::arch::x86_64::_pext_u64;
+use std::hint::spin_loop;
+use std::intrinsics::AtomicOrdering::Relaxed;
 use std::ptr::slice_from_raw_parts;
+use std::sync::atomic::AtomicUsize;
+use std::sync::Mutex;
 use crate::lexer::{Stream, StreamChunk};
 
 
@@ -300,6 +304,57 @@ impl Helper{
         }
         let res = unsafe {Self::c_pext_or(raw, reduced)};
         return (res.to_le_bytes(), keep)
+    }
+
+    ///the input might be split up chunks in the case of multithreading, its not synchronized so keep that in mind, dont do overwrites
+    ///
+    ///the "wait_for_cnt" usually is just the thread count, but in special cases where you might know more about the data
+    ///
+    ///you can do an early exit by providing a different number
+    ///
+    pub fn normalization_of<'a, const PAT: char, const MAX_LEN: usize>(input: &'a [u8], wait_for_cnt: Option<&'static AtomicUsize>) -> &'a [u8]{
+        let (chunks, rem) = input.as_chunks::<8>();
+
+        //You can multithread this by just splitting the input into N thread chunks in advance
+        //Mutex might be a bit strict but since its mostly writing it might work
+        //the resulting reference will NOT be bound by synchronization meaning the function will only return
+        //once all threads have completed
+        //but IMPORTANT you also need to compute every chunk twice, once for the true, one for the false case
+        //I have to make this mut otherwise i couldnt return the static reference from the mutex
+        static mut BUFFER: Mutex<[u8; 512]> = Mutex::new([0; 512]);
+
+        //fast path with stack allocated memory
+        //this is a local buffer to avoid frequent writes to the Mutex
+        let mut buffer = if MAX_LEN > 0 {[0u8; MAX_LEN]} else { *input.to_vec().as_array().unwrap() };
+        //assuming true
+        let mut flag = true;
+
+        let mut total = 0;
+
+        for ch in chunks{
+            let (out, offset) = Self::normalize_once::<PAT>(*ch, &mut flag);
+
+            //obtain the lock for the write
+            buffer[total..].copy_from_slice(&out.as_slice()[..offset]);
+            total += offset;
+
+        }
+
+        if let Some(wait_for_cnt) = wait_for_cnt {
+            wait_for_cnt.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            //wait until everyone is finished
+            while wait_for_cnt.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                spin_loop();
+            }
+        }
+
+        //All workers should have passed after this point
+        unsafe {(*&raw mut BUFFER).lock().unwrap()[..total].copy_from_slice(&buffer.as_slice()[..total])};
+
+
+        return unsafe {(*&raw mut BUFFER).get_mut().unwrap().as_slice()}
+
+
     }
 
     //Allows making the normalize_once const for now
