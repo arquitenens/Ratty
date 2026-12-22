@@ -4,8 +4,15 @@ version = "0.1.0"
 edition = "2024"
 
 [profile.release]
-debug = true
 
+
+[features]
+default = ["lexer_normalize"]
+#this runs the string and normalizes it aggressively
+#im still working on the features ^^
+strict_grammar = []
+lexer_normalize = []
+allow_spaces_before_type = []
 
 [dependencies]
 seq-macro = "0.3.6"

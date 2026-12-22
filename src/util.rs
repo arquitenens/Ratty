@@ -272,12 +272,18 @@ impl Helper{
         true
     }
 
+    #[inline(always)]
+    pub(crate) const fn count_spaces(chunk: [u8; 8]) -> usize {
+        let x = u64::from_le_bytes(chunk) ^ 0x2020202020202020;
+        (x.trailing_zeros() / 8) as usize
+    }
+
     //did this version for a leetcode problem, but it suits my interpreter quite will
     //because now silly users are allowed to use spaces between names Yay!!!! rufff ruffff ruff arfff :3333
     ///the return value is the normalized version, the usize represents up to which index the string is valid
     ///e.g if its 5 then the other 3 elements are zero
     ///Dedup would also be a good name tbh
-    pub const fn normalize_once<const PAT: char>(input: [u8; 8], ended_with_pat: &mut bool) -> ([u8; 8], usize){
+    pub(crate) const fn normalize_once<const PAT: char>(input: [u8; 8], ended_with_pat: &mut bool) -> ([u8; 8], usize){
         //you might want to put the construction into some parent function
         //if you're planning on calling this in a loop
         //though id be surprised if the compiler didn't catch up on that
@@ -293,14 +299,14 @@ impl Helper{
         let pat_pos: u64 = !(((needle & HIGH7) + HIGH7) | needle) & HIGH;
 
         //anything SET here means it will NOT be included after the extraction
-        //don't get it confused
-        let reduced = pat_pos & ((pat_pos << 8) | (*ended_with_pat as u64) << 7);
+        //dont get it confused
+        let reduced: u64 = pat_pos & ((pat_pos << 8) | (*ended_with_pat as u64) << 7);
         //the chunk size is 8, thus -8 is always fine, it wouldn't be if the chunk were to be variable length
         let keep = 8 - reduced.count_ones() as usize;
         *ended_with_pat = pat_pos & 0x8000000000000000 != 0;
         if keep == 0{
             //no match
-            return (input, 8);
+            return ([0; 8], 8);
         }
         let res = unsafe {Self::c_pext_or(raw, reduced)};
         return (res.to_le_bytes(), keep)
@@ -309,7 +315,7 @@ impl Helper{
     //Single threaded normalization, its not as fast as i'd like it to be
     //32 bytes * 100m iters roughly 1 second
     //havent really tested this for bugs yet... oops!! will be fine, you trust me right?
-    const fn normalization_single<const PAT: char>(input: &[u8]) -> &[u8] {
+    pub const fn normalization_single<const PAT: char>(input: &[u8]) -> (&[u8], usize) {
         let (chunks, rem) = input.as_chunks::<8>();
 
         let flag = &mut true;
@@ -343,11 +349,12 @@ impl Helper{
                 ptr::copy_nonoverlapping(out.as_ptr(), dest_ptr, offset);
             }
 
-            return std::slice::from_raw_parts(&raw const BUFFER as *const u8, cnt);
+            return (std::slice::from_raw_parts(&raw const BUFFER as *const u8, cnt), cnt - input.len());
         }
     }
     //Allows making the normalize_once const for now
     //i didnt want to use nightly features, especially not unstable ones but since the pext intrinsic is not yet stable in const
+    #[inline]
     pub(crate) const fn c_pext_or(input: u64, mask: u64) -> u64{
         fn runtime(input: u64, mask: u64) -> u64 {
             //This should needs to be done for the PEXT version

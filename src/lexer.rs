@@ -228,13 +228,34 @@ impl<'a> Lexer {
 
     pub(crate) fn parse_declaration(&mut self, stream: Stream){
         let ident = self.parse_ident(stream);
-        //print!("ident: {:?}", ident);
+        //the normalizing function is really expensive
+        //Check if there are at least 2 spaces in a row
+        //dirty check i know but i cant think of anything better right now
+
+        #[cfg(not(feature = "lexer_normalize"))]
+        let (maybe_normalized, total_trim) = if stream[ident.len() + 2] == b' '{
+            #[cfg(not(feature = "allow_spaces_before_type"))]
+            {
+                self.emit_error(Analyzer::Error("Malformed lexer input"));
+                panic!("Malformed input");
+            }
+            #[cfg(feature = "allow_spaces_before_type")]
+            {
+                Helper::normalization_single::<' '>(stream)
+            }
+        }else {
+            (stream, 0)
+        };
+        #[cfg(feature = "lexer_normalize")]
+        let (maybe_normalized, total_trim) = Helper::normalization_single::<' '>(stream);
+
+        //which is the format i want
         //the new offset is + 2 due to the colon being skipped and the mandatory space
-        //x: Int -> Int..
-        let ident_offset_stream = unsafe {Helper::add_u8_slice_offset(stream, ident.len() + 2)};
+        let ident_offset_stream = unsafe {Helper::add_u8_slice_offset(maybe_normalized, ident.len() + 2)};
+
+        println!("{:?}", str::from_utf8(ident_offset_stream).unwrap());
 
         let ty = self.parse_type(ident_offset_stream);
-
 
 
         let val_offset_stream = unsafe {
@@ -245,6 +266,7 @@ impl<'a> Lexer {
          };
 
         let val = black_box(self.parse_expr(ty, val_offset_stream));
+        //not currently used
         black_box(val);
 
     }

@@ -1,4 +1,4 @@
-local a: Int = 1
+local a:  Int = 1
 local xx: Int = 67 * Skibidi
 local xxx: Float = 0
 local xxxx: Pack = 0
