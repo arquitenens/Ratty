@@ -1,8 +1,8 @@
 local x: ? = test_funct()
 local xx: Int = 0
-local xxx: Int = 0
-local xxxx: Int = 0
-local xxxxx: Int = 0
+local xxx: String = "hi"
+local xxxx: Pack = 0
+local xxxxx: Bool = false
 local xxxxxx: Int = 0
 local xxxxxxx: Int = 0
 local xxxxxxxx: Int = 0
@@ -24,7 +24,7 @@ end
 
 dyn vm_task = func task block strong _mangled_hash_task1() -> i32:
 
-              end
+end
 
 vm_task task1() -> i32:
 
