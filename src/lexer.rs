@@ -6,7 +6,8 @@ use std::hint::{black_box, unreachable_unchecked};
 use std::mem::{transmute, transmute_copy};
 use std::num::{NonZero, NonZeroU128, NonZeroU64};
 use std::ptr;
-use std::ptr::{slice_from_raw_parts, NonNull};
+use std::ptr::{dangling, slice_from_raw_parts, NonNull};
+use std::rc::Rc;
 use std::time::Instant;
 use crate::util::{ConstVec, Helper};
 //TODO better approach than nested vec
@@ -23,7 +24,13 @@ pub struct Lexer {
     //no keyword is longer than 8 that's why 8 static array len thing
     keywords: [ConstVec<Keyword, 8>; 8],
     primitive_types: ConstVec<Type, 8>,
-    remainder: [u8; 8]
+
+    //this is needed for string handling and replacing the expr for the "normal" one
+    //i'd like it to be Box<str> but to make the lexer const callable we need to introduce a lifetime
+    //or do a static variable somewhere... don't tempt me!
+    //though... the string should already life long enough so a raw pointer might also be fine
+    //Rc<str> would also be cool but not const...
+    pre_normalized_line: NonNull<u8>
 }
 
 #[repr(C)]
@@ -66,6 +73,7 @@ pub(crate) union BuiltinData{
 
 impl BuiltinData{
     pub const fn make(s: &str) -> BuiltinData{
+        //TODO probably use same padding for both so i can use Helper::kw_len
         //32 for easy ascii stripping
         let mut kw = [32u8; 8];
         //64 easier for masking
@@ -93,6 +101,8 @@ impl BuiltinData{
         //this direction is safe as the fields are repr transparent
         unsafe{transmute(self)}
     }
+
+    //ensure validity of the source
     pub const unsafe fn from_u64(src: u64) -> BuiltinData{ transmute(src) }
 }
 
@@ -100,7 +110,7 @@ impl<'a> Lexer {
     pub const fn new() -> Lexer {
         //the unsafe just for accessing the union but since i just created the data its fine
         unsafe {
-            Lexer {
+            return Lexer {
                 //the reason this is not a static array and instead a growable vec is-
                 //im thinking about being able to "overwrite" and define custom keywords at compile-time and or runtime
                 //which requires being apple to append keywords as long as they are less than 8 chars long
@@ -166,7 +176,7 @@ impl<'a> Lexer {
                     BuiltinData::make("?").ty
                 ]),
 
-                remainder: [0u8; 8]
+                pre_normalized_line: NonNull::dangling(),
             }
         }
     }
@@ -181,8 +191,18 @@ impl<'a> Lexer {
 
         let raw_lines: Stream = line.as_bytes();
 
+        //We never mutate through this, string saving, also cant be Null because it came from a reference
+        //so the new_unchecked is fine
+        //the pointer stays valid for at least the function
+        self.pre_normalized_line = unsafe { NonNull::new_unchecked(raw_lines.as_ptr() as *mut _) };
+
         //Check every line for non ascii
         assert!(Helper::non_naive_is_ascii(raw_lines), "Only ascii is allowed outside of UTF8 marked strings");
+
+        //this function is somewhat expensive and optional
+        //this function does not drop the values
+        #[cfg(feature = "loose_typing")]
+        let raw_lines = Helper::normalization_single::<' '>(raw_lines);
 
         //after this unchecked conversions should be fine
 
@@ -194,26 +214,20 @@ impl<'a> Lexer {
 
         let x = match &maybe_kw {
             //I don't want to do it like this but rust seems a bit stupid with its const matching
-            _exclude @ (b"local@@@" | b"global@@" | b"const@@@") => {
+            declaration @ (b"local@@@" | b"global@@" | b"const@@@") => {
 
                 unsafe {
-                    let stripped_pos = Helper::char_pos::<'@'>(u64::from_le_bytes(maybe_kw));
+                    let stripped_pos = Helper::kw_len(u64::from_le_bytes(*declaration));
 
                     let new = Helper::add_u8_slice_offset(raw_lines, stripped_pos + 1);
-
-                    let now = Instant::now();
-
-                    for i in 0..100_000_000 {
-                        let res = self.parse_declaration(new);
-                    }
-                    let elapsed = now.elapsed();
-                    println!("Elapsed: {:.2?}", elapsed);
-
 
                     let res = self.parse_declaration(new);
                 }
 
             },
+            b"func@@@@" => {
+
+            }
             _ => {
 
                 //println!("unrecognized keyword: {:?}", first);
@@ -232,28 +246,10 @@ impl<'a> Lexer {
         //Check if there are at least 2 spaces in a row
         //dirty check i know but i cant think of anything better right now
 
-        #[cfg(not(feature = "lexer_normalize"))]
-        let (maybe_normalized, total_trim) = if stream[ident.len() + 2] == b' '{
-            #[cfg(not(feature = "allow_spaces_before_type"))]
-            {
-                self.emit_error(Analyzer::Error("Malformed lexer input"));
-                panic!("Malformed input");
-            }
-            #[cfg(feature = "allow_spaces_before_type")]
-            {
-                Helper::normalization_single::<' '>(stream)
-            }
-        }else {
-            (stream, 0)
-        };
-        #[cfg(feature = "lexer_normalize")]
-        let (maybe_normalized, total_trim) = Helper::normalization_single::<' '>(stream);
 
         //which is the format i want
         //the new offset is + 2 due to the colon being skipped and the mandatory space
-        let ident_offset_stream = unsafe {Helper::add_u8_slice_offset(maybe_normalized, ident.len() + 2)};
-
-        println!("{:?}", str::from_utf8(ident_offset_stream).unwrap());
+        let ident_offset_stream = unsafe {Helper::add_u8_slice_offset(stream, ident.len() + 2)};
 
         let ty = self.parse_type(ident_offset_stream);
 
@@ -363,7 +359,7 @@ impl<'a> Lexer {
         //The returned types directly return the correct representation for the IR
         if self.check_primitive(ty).is_some(){
             //No need to conver to u64, i only need to check the first byte anyway
-            return ((ty[0] & 0x7) + 'A' as u8);
+            return ((ty[0] & 0x7) + b'A');
         }
         //The type is not known yet
         return '?' as u8;

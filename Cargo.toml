@@ -7,12 +7,10 @@ edition = "2024"
 
 
 [features]
-default = ["lexer_normalize"]
+default = []
 #this runs the string and normalizes it aggressively
 #im still working on the features ^^
-strict_grammar = []
-lexer_normalize = []
-allow_spaces_before_type = []
+loose_typing = []
 
 [dependencies]
 seq-macro = "0.3.6"

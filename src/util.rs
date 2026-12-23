@@ -231,6 +231,17 @@ impl Helper{
         return pre;
     }
 
+    //it has its niche, for example with "local@@@", "const@@@", "global@@", the AT sign pattern is sequential to pad the bytes
+    //that should count for every keyword using the "ConstVec::from_const_array" function with the ".kw" field specifically
+    //it does not work for identifiers since padding (0x40 padding specifically) is not guaranteed
+    //unless you use the Helper::slice8_split_and_extend_with_at_sign function beforehand
+    #[inline(always)]
+    pub(crate) const fn kw_len(input: u64) -> usize{
+        const MASK: u64 = 0x4040404040404040;
+        let pos = (input ^ MASK).leading_zeros() >> 3;
+        return 8 - pos as usize;
+    }
+
     #[inline(always)]
     pub(crate) const fn repeat_byte(b: u8) -> u64 { (b as u64) * 0x0101010101010101 }
     #[inline(always)]
@@ -315,7 +326,7 @@ impl Helper{
     //Single threaded normalization, its not as fast as i'd like it to be
     //32 bytes * 100m iters roughly 1 second
     //havent really tested this for bugs yet... oops!! will be fine, you trust me right?
-    pub const fn normalization_single<const PAT: char>(input: &[u8]) -> (&[u8], usize) {
+    pub const fn normalization_single<const PAT: char>(input: &'_ [u8]) -> &'_ [u8] {
         let (chunks, rem) = input.as_chunks::<8>();
 
         let flag = &mut true;
@@ -349,7 +360,7 @@ impl Helper{
                 ptr::copy_nonoverlapping(out.as_ptr(), dest_ptr, offset);
             }
 
-            return (std::slice::from_raw_parts(&raw const BUFFER as *const u8, cnt), cnt - input.len());
+            return std::slice::from_raw_parts(&raw const BUFFER as *const u8, cnt);
         }
     }
     //Allows making the normalize_once const for now

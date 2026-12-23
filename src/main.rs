@@ -24,7 +24,6 @@ use crate::lexer::{BuiltinData, Lexer, StreamChunk};
 
 
 fn main() {
-
     //around 480 million lines per second on my cpu
     let t_120m_ir = "./src/parsingtests/textual_ir/Bigfile.rir";
     let t_1m_ir = "./src/parsingtests/textual_ir/Bigfile1m.rir";
@@ -35,10 +34,14 @@ fn main() {
     let read = fs::read_to_string(small_test).unwrap();
 
     let mut lexer = Lexer::new();
+    
 
-    let now = Instant::now();
     for i in read.split("\n") {
-        let _ = lexer.try_lex_single(i);
+        let now = Instant::now();
+        for _ in 0..100_000_000 {
+            let _ = lexer.try_lex_single(i);
+        }
+        println!("Elapsed: {:.2?}", now.elapsed());
     }
 
 }
