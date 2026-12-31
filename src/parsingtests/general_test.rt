@@ -8,34 +8,104 @@ local xxxxxxx: Int = 0
 local xxxxxxxx: Int = 0
 local xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx: Int = 0
 
-print("hello there")
+global X: i32 = 0;
 
-func task wait strong task1() -> i32:
+some_code -> i32 {
+    //ret1 = local x;
+    //the goto branches the execution, the return 1 + 2 might never happen
+    //with goto the ret2 never gets pushed
+    goto actual_return
+    return 1 + 2
+}
 
-end
+actual_return -> i32 {
+    //what happens now?
+    //this has ret1 but not ret2, it can only save 2 returns
+    //the priority is ret2 -> re1 -> handler
+    //in this scenario ret2 is not available so it returns to local x with 6 instead of 1 + 2
+    //otherwise if "actual_return" was called with "local y = actual_return()" it would return to the y and local x would be 1 + 3 again
 
-func task try weak task1() -> i32:
+    probe 6;
+}
 
-end
+local x = some_code()
 
-func task block strong _mangled_hash_task1() -> i32:
 
-end
+struct GlobalFunction(fmt: String){
+    #[comp]
+    print{
+        ...
+    }
+}
 
-dyn vm_task = func task block strong _mangled_hash_task1() -> i32:
-
-end
-
-vm_task task1() -> i32:
-
-end
-
-func task1() -> i32:
-
-end
-
-func task task1() -> i32:
-
-end
 
 struct Coordinates(x: f64, y: f64, z: f64)
+
+struct Coordinates(){
+    struct Scalar(x: f64, y: f64, z: f64){
+        Add {
+            return x + y + z;
+        }
+    }
+    struct Vector(x: Vec<f64>, y: Vec<f64>, z: Vec<f64>){
+        Mul {
+            local scalar_x = Scalar(x[0], y[0], z[0])
+            local scalar_y = Scalar(x[1], y[1], z[1])
+            local scalar_z = Scalar(x[2], y[2], z[2])
+
+            local deferred = Scalar(x[1], y[2], z[3])
+
+            if some_cond goto true_case
+
+            true_case {
+                return deferred.Mul
+            }
+
+            return scalar_x.Add * scalar_y.Add * scalar_z.Add;
+        }
+    }
+}
+
+
+
+struct Math {
+    struct Integer {
+        BitCount -> i64 {
+            return 64
+        }
+    }
+}
+
+struct Vector<T>(...){
+        Mul -> T {
+            local x, y ,z = ...
+            return x * y * z;
+        }
+
+       Add -> T {
+          return x + y;
+       }
+    }
+
+struct Div(a: i32, b: i32) {
+    try_div -> i32 {
+
+        goto noop
+
+        ...
+        if b == 0 { else fail }
+        return a / b
+
+        fail: -> i32 {
+            return -1
+        }
+    }
+
+    noop{
+       local div_result = goto use_div
+    }
+    use_div {
+        local x = try_div()
+        return x
+    }
+}

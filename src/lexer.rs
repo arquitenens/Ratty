@@ -15,7 +15,7 @@ use crate::util::{ConstVec, Helper};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy)]
-enum Analyzer{
+pub(crate) enum Analyzer{
     Warning(&'static str),
     Error(&'static str),
 }
@@ -204,6 +204,8 @@ impl<'a> Lexer {
         #[cfg(feature = "loose_typing")]
         let raw_lines = Helper::normalization_single::<' '>(raw_lines);
 
+        println!("normalized: {:?}", str::from_utf8(raw_lines));
+
         //after this unchecked conversions should be fine
 
         let emptied: StreamChunk = [0u8; 8];
@@ -244,8 +246,11 @@ impl<'a> Lexer {
         let ident = self.parse_ident(stream);
         //the normalizing function is really expensive
         //Check if there are at least 2 spaces in a row
-        //dirty check i know but i cant think of anything better right now
-
+        //TODO dirty check i know but i cant think of anything better right now
+        if !Helper::check_validity(stream, ident.len(), ident.len() + 1){
+            self.emit_error(Analyzer::Error("uhm"));
+            panic!()
+        };
 
         //which is the format i want
         //the new offset is + 2 due to the colon being skipped and the mandatory space
@@ -376,6 +381,7 @@ impl<'a> Lexer {
         //im only matching the last 3 bits
         let try_match = orig & 0x7;
         //index will never be greater than 7 so the unchecked index is fine
+        //also the primitives are statically known so this SHOULDNT be wrong, right???
         let maybe_type = unsafe {self.primitive_types.get_unchecked(try_match as usize)};
 
         let is_match = (orig == maybe_type.hash) as u64;
@@ -397,7 +403,7 @@ impl<'a> Lexer {
     #[inline]
     const fn emit_warning(&mut self, warning: Analyzer){}
     #[inline]
-    const fn emit_error(&mut self, error: Analyzer){}
+    pub(crate) const fn emit_error(&mut self, error: Analyzer){}
 
     //i don't know if this is as fast as i want it, once i have thought of all the keywords
     //i can try making some static hash or constant
@@ -412,18 +418,21 @@ impl<'a> Lexer {
         const LOOKUP: [u64; 8] = [
             0,
             0,
-            0x00008200,
-            0x00104072,
-            0x00084202,
-            0x00801004,
-            0x0004400A,
+            0x00008200, //000000001000001000000000
+            0x00104072, //000100000100000001110010
+            0x00084202, //000010000100001000000010
+            0x00801004, //100000000001000000000100
+            0x0004400A, //000001000100000000001010
             0,
         ];
+
+        //BuiltinData::make("in").kw, //01101111
+        //BuiltinData::make("or").kw, //01101001
+        //01111 = o
 
         //Extract the lowest 5 bits, they are the only relevant things
         //this can result in any index within that range
         let raw_hash = raw & 31;
-
         let bit = 1u64 << raw_hash;
 
         //Branchless version is slower
@@ -432,6 +441,7 @@ impl<'a> Lexer {
         }else {
             let index = (LOOKUP[mod_len] & (bit - 1)).count_ones() as usize;
             return unsafe {
+                //the length is len & 7 so, as the keyword struct is
                 Some(self.keywords[mod_len].get_unchecked(index).hash)
             }
         }

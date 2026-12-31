@@ -1,7 +1,7 @@
 
-use std::intrinsics::transmute;
+use std::intrinsics::{transmute, transmute_unchecked};
 use std::mem::{transmute_copy, ManuallyDrop, MaybeUninit};
-use std::num::NonZero;
+use std::num::{NonZero, NonZeroU64};
 use std::{mem, ptr};
 use std::arch::x86_64::_pext_u64;
 use std::hint::spin_loop;
@@ -9,7 +9,7 @@ use std::intrinsics::AtomicOrdering::Relaxed;
 use std::ptr::slice_from_raw_parts;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Mutex;
-use crate::lexer::{Stream, StreamChunk};
+use crate::lexer::{Lexer, Stream, StreamChunk};
 
 
 //A helper struct because I couldn't find or bothered to find crate that has both const initialization
@@ -31,7 +31,6 @@ impl<T, const N: usize> ConstVec<T, N> {
         let dst_ptr: *mut T = ptr::from_mut(&mut emptied).cast();
 
         unsafe {
-            //TODO probably not right
             ptr::copy_nonoverlapping(src_ptr, dst_ptr, M);
         }
 
@@ -63,6 +62,8 @@ impl<T, const N: usize> ConstVec<T, N> {
     #[inline(always)]
     pub(crate) const fn get_mut(&mut self, idx: usize) -> Option<&mut T> where T: Sized{
         if idx < self.len {
+            //the index only increments with value, so if the index is there then the value must also
+            //be initialized
             Some(unsafe { self.inner[idx].assume_init_mut() })
         } else {
             None
@@ -283,6 +284,20 @@ impl Helper{
         true
     }
 
+    //Noop with loose typing enabled
+    //its used in a branch but the compiler should notice it with inlining enabled
+    //TODO i absolutely hate this and i want it gone
+    const NOT_SPACE: fn(Stream, at: usize) -> bool = |s: Stream, at: usize| s[at] != b' ';
+    const IS_SPACE: fn(Stream, at: usize) -> bool = |s: Stream, at: usize| s[at] == b' ';
+    #[inline(always)]
+    pub fn check_validity(stream: Stream, not_space: usize, is_space: usize) -> bool{
+        #[cfg(not(feature = "loose_typing"))]
+        {
+            return Self::IS_SPACE(stream, is_space) && Self::NOT_SPACE(stream, not_space);
+        }
+        return true;
+    }
+
     #[inline(always)]
     pub(crate) const fn count_spaces(chunk: [u8; 8]) -> usize {
         let x = u64::from_le_bytes(chunk) ^ 0x2020202020202020;
@@ -315,10 +330,10 @@ impl Helper{
         //the chunk size is 8, thus -8 is always fine, it wouldn't be if the chunk were to be variable length
         let keep = 8 - reduced.count_ones() as usize;
         *ended_with_pat = pat_pos & 0x8000000000000000 != 0;
-        if keep == 0{
-            //no match
-            return ([0; 8], 8);
-        }
+        //either runtime _pext_u64 or specialized const version via const_eval_select
+        //no branch needed since the keep will be zero with a word being all PAT
+        //the runtime version additionally uses this:
+        //let keep_mask = !((mask >> 7).wrapping_mul(0xFF));" for the pext_mask
         let res = unsafe {Self::c_pext_or(raw, reduced)};
         return (res.to_le_bytes(), keep)
     }
